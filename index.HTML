@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anything Bot</title>
+<meta name="claude:search" content="A general-purpose AI chatbot you can ask about anything. Pick a mode such as study helper, research assistant, coding help or writing coach, then chat in a clean message view. Similar to a simple ChatGPT or Claude-style chat window.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#000;--surface:#0a1330;--text:#e8ecf8;--muted:#8b98c0;--border:#1c2a5a;--accent:#274690;--accent-text:#fff;--user:#102050;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#000;--surface:#0a1330;--text:#e8ecf8;--muted:#8b98c0;--border:#1c2a5a;--accent:#274690;--accent-text:#fff;--user:#102050;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#000;--surface:#0a1330;--text:#e8ecf8;--muted:#8b98c0;--border:#1c2a5a;--accent:#274690;--accent-text:#fff;--user:#102050;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.app{display:flex;flex-direction:column;height:100%;max-width:760px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border)}
+h1{font-size:18px;margin:0}
+button{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:10px;padding:6px 12px}
+.modes{display:flex;gap:6px;padding:10px 16px;overflow-x:auto;border-bottom:1px solid var(--border)}
+.modes button{white-space:nowrap;border-radius:999px;font-size:14px}
+.modes button[aria-pressed="true"]{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+#log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:88%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.user{align-self:flex-end;background:var(--user)}
+.msg.bot{align-self:flex-start;background:var(--surface);border:1px solid var(--border)}
+.empty{margin:auto;text-align:center;color:var(--muted);max-width:420px}
+.empty h2{color:var(--text);margin:0 0 6px;font-size:20px}
+.sugg{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
+.sugg button{font-size:14px}
+.err{color:#ff6b6b;font-size:14px;padding:0 16px}
+footer{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--border);align-items:flex-end}
+textarea{flex:1;font:inherit;resize:none;max-height:140px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text)}
+#send{background:var(--accent);color:var(--accent-text);border-color:var(--accent);padding:10px 16px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header><h1>Anything Bot</h1><button id="new" type="button">New chat</button></header>
+  <div class="modes" id="modes"></div>
+  <div id="log" aria-live="polite"></div>
+  <div class="err" id="err" hidden></div>
+  <footer>
+    <textarea id="in" rows="1" placeholder="Ask me anything…" aria-label="Message"></textarea>
+    <button id="send" type="button">Send</button>
+  </footer>
+</div>
+<script>
+const MODES={
+  General:"You are a friendly, knowledgeable general-purpose assistant. Answer anything clearly and honestly.",
+  Study:"You are a patient tutor. Explain step by step, check understanding, and offer practice questions.",
+  Research:"You are a careful research assistant. Be precise, note uncertainty, and say what should be verified.",
+  Code:"You are an expert programmer. Give working code with short explanations.",
+  Writing:"You are a writing coach. Improve clarity and structure and explain your edits briefly."
+};
+const SUGG=["Explain how photosynthesis works","Help me plan a study schedule","Write a short cover letter","Debug my Python code"];
+let mode="General",history=[],busy=false,ctrl=null,samplePromise=null;
+const $=id=>document.getElementById(id),log=$("log"),input=$("in"),errEl=$("err");
+
+function getSample(){
+  if(!samplePromise){samplePromise=(window.claude&&claude.use?claude.use("sample"):Promise.resolve(null)).catch(()=>null)}
+  return samplePromise;
+}
+function renderModes(){
+  const box=$("modes");box.textContent="";
+  Object.keys(MODES).forEach(m=>{
+    const b=document.createElement("button");b.type="button";b.textContent=m;
+    b.setAttribute("aria-pressed",String(m===mode));
+    b.onclick=()=>{mode=m;renderModes()};
+    box.appendChild(b);
+  });
+}
+function showEmpty(){
+  log.textContent="";
+  const d=document.createElement("div");d.className="empty";
+  const h=document.createElement("h2");h.textContent="What can I help with?";
+  const p=document.createElement("p");p.textContent="Ask me anything. Pick a mode above to tune how I answer.";
+  const s=document.createElement("div");s.className="sugg";
+  SUGG.forEach(t=>{const b=document.createElement("button");b.type="button";b.textContent=t;b.onclick=()=>send(t);s.appendChild(b)});
+  d.append(h,p,s);log.appendChild(d);
+}
+function addMsg(role,text){
+  const e=log.querySelector(".empty");if(e)e.remove();
+  const d=document.createElement("div");d.className="msg "+role;d.textContent=text;
+  log.appendChild(d);log.scrollTop=log.scrollHeight;return d;
+}
+function setErr(t){errEl.hidden=!t;errEl.textContent=t||""}
+async function send(text){
+  text=(text||input.value).trim();
+  if(!text||busy)return;
+  input.value="";input.style.height="auto";setErr("");
+  const sample=await getSample();
+  if(!sample){setErr("Chat isn’t available here. Open this page in Claude to use it.");return}
+  busy=true;$("send").textContent="Stop";
+  history.push({role:"user",content:text});
+  addMsg("user",text);
+  const bot=addMsg("bot","Thinking…");
+  const msgs=history.map((m,i)=>i===0?{role:m.role,content:"Instructions: "+MODES[mode]+" Keep answers well organized and use plain text.\n\n"+m.content}:m);
+  ctrl=new AbortController();
+  try{
+    const r=await sample(msgs,{cache:false,signal:ctrl.signal,onText:({text})=>{bot.textContent=text;log.scrollTop=log.scrollHeight}});
+    bot.textContent=r.text;history.push({role:"assistant",content:r.text});
+  }catch(e){
+    if(e&&e.text){bot.textContent=e.text;history.push({role:"assistant",content:e.text})}
+    else{bot.remove();history.pop();
+      if(!(e&&e.name==="AbortError"))setErr(e&&e.code==="not_granted"?"Permission was declined, so I can’t reply.":e&&e.code==="rate_limited"?"Too many requests. Please wait a moment.":"Something went wrong. Please try again.")}
+  }
+  busy=false;$("send").textContent="Send";ctrl=null;
+}
+$("send").onclick=()=>{busy&&ctrl?ctrl.abort():send()};
+$("new").onclick=()=>{if(ctrl)ctrl.abort();history=[];setErr("");showEmpty()};
+input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});
+input.addEventListener("input",()=>{input.style.height="auto";input.style.height=Math.min(input.scrollHeight,140)+"px"});
+renderModes();showEmpty();
+</script>
+</body>
+</html>
