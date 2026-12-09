@@ -1,2 +1,2 @@
-# Hatbox.io
+# Chatbox.io
 A chatbox
